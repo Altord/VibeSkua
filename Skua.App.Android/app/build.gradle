@@ -14,10 +14,29 @@ android {
         versionName '2.1.7'
     }
 
+    def releaseStorePath = System.getenv('VIBESKUA_RELEASE_KEYSTORE')
+    def releaseStorePassword = System.getenv('VIBESKUA_RELEASE_STORE_PASSWORD')
+    def releaseKeyAlias = System.getenv('VIBESKUA_RELEASE_KEY_ALIAS')
+    def releaseKeyPassword = System.getenv('VIBESKUA_RELEASE_KEY_PASSWORD')
+    def hasReleaseSigning = releaseStorePath && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
             signingConfig signingConfigs.debug

@@ -95,19 +95,33 @@ public class AccountDataDictionaryJsonConverter : JsonConverter<Dictionary<strin
         {
             writer.WritePropertyName(kvp.Key);
             string password = kvp.Value.Password ?? string.Empty;
-            if (password.StartsWith("enc:"))
-                password = Skua.Core.Utils.CryptoUtils.Decrypt(password);
 
-            AccountData plainData = new()
+            AccountData protectedData = new()
             {
                 DisplayName = kvp.Value.DisplayName,
-                Password = password,
+                Password = Skua.Core.Utils.CryptoUtils.Encrypt(password),
                 Tags = kvp.Value.Tags,
                 UseCheck = kvp.Value.UseCheck
             };
-            JsonSerializer.Serialize(writer, plainData, options);
+            JsonSerializer.Serialize(writer, protectedData, options);
         }
         writer.WriteEndObject();
+    }
+}
+
+/// <summary>Protects a setting secret at rest while keeping the in-memory settings API plaintext.</summary>
+public sealed class ProtectedStringJsonConverter : JsonConverter<string>
+{
+    public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+            return string.Empty;
+        return Skua.Core.Utils.CryptoUtils.Decrypt(reader.GetString() ?? string.Empty);
+    }
+
+    public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(Skua.Core.Utils.CryptoUtils.Encrypt(value ?? string.Empty));
     }
 }
 
@@ -171,6 +185,7 @@ public class SharedSettings
     public string CurrentTheme { get; set; } = "Skua,Dark,#FF607D8B,#FF607D8B,#FF000000,#FF000000,true,4.5,Medium,All";
 
     [JsonPropertyName("UserGitHubToken")]
+    [JsonConverter(typeof(ProtectedStringJsonConverter))]
     public string UserGitHubToken { get; set; } = string.Empty;
 
     [JsonPropertyName("UserCustomScriptsFolder")]
@@ -284,18 +299,24 @@ public class ClientSettings
     public StringCollection UserPinnedScripts { get; set; } = new();
 
     [JsonPropertyName("DiscordWebhookUrl")]
+    [JsonConverter(typeof(ProtectedStringJsonConverter))]
     public string DiscordWebhookUrl { get; set; } = string.Empty;
 
     [JsonPropertyName("NexusWebhookUrl")]
+    [JsonConverter(typeof(ProtectedStringJsonConverter))]
     public string NexusWebhookUrl { get; set; } = string.Empty;
 
     [JsonPropertyName("RemoteControlServerEnabled")]
-    public bool RemoteControlServerEnabled { get; set; } = true;
+    public bool RemoteControlServerEnabled { get; set; } = false;
+
+    [JsonPropertyName("RemoteControlAllowLan")]
+    public bool RemoteControlAllowLan { get; set; } = false;
 
     [JsonPropertyName("RemoteControlPort")]
     public int RemoteControlPort { get; set; } = 8088;
 
     [JsonPropertyName("RemoteControlAuthToken")]
+    [JsonConverter(typeof(ProtectedStringJsonConverter))]
     public string RemoteControlAuthToken { get; set; } = string.Empty;
 
     [JsonPropertyName("WebhookNotifyStarted")]

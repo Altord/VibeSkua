@@ -62,9 +62,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "SkuaPrefs";
     private static final String KEY_HOST = "host";
     private static final String KEY_PORT = "port";
+    private static final String KEY_TOKEN = "remote_token";
 
     private SharedPreferences prefs;
     private String currentHost = "";
+    private String currentToken = "";
     private int currentPort = 8088;
     private int pollIntervalMs = 1000;
     private boolean autoReconnect = true;
@@ -239,6 +241,7 @@ public class MainActivity extends AppCompatActivity {
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         currentHost = prefs.getString(KEY_HOST, "");
         currentPort = prefs.getInt(KEY_PORT, 8088);
+        currentToken = prefs.getString(KEY_TOKEN, "");
         isStreamerMode = prefs.getBoolean(KEY_STREAMER_MODE, false);
 
         AppLogger.i("App", "VibeSkua Remote started. Saved host: '" + currentHost + "'");
@@ -1440,6 +1443,9 @@ public class MainActivity extends AppCompatActivity {
 
     private Map<String, String> getRequestHeaders() {
         Map<String, String> headers = new HashMap<>();
+        if (!currentToken.isEmpty()) {
+            headers.put("Authorization", "Bearer " + currentToken.trim());
+        }
         if (isBroadcastActive) {
             headers.put("X-Broadcast", "true");
         } else if (currentSelectedPid > 0) {
@@ -2127,6 +2133,7 @@ public class MainActivity extends AppCompatActivity {
         TextView tvSettingsStatus = view.findViewById(R.id.tvSettingsStatus);
         EditText dlgEditHost = view.findViewById(R.id.editHost);
         EditText dlgEditPort = view.findViewById(R.id.editPort);
+        EditText dlgEditToken = view.findViewById(R.id.editAuthToken);
         Button dlgBtnConnect = view.findViewById(R.id.btnConnect);
         Button dlgBtnScanLan = view.findViewById(R.id.btnScanLan);
         Button btnSettingsClose = view.findViewById(R.id.btnSettingsClose);
@@ -2157,6 +2164,7 @@ public class MainActivity extends AppCompatActivity {
 
         dlgEditHost.setText(currentHost != null ? currentHost : "");
         dlgEditPort.setText(String.valueOf(currentPort));
+        dlgEditToken.setText(currentToken != null ? currentToken : "");
 
         // Setup Polling Rate Buttons
         Runnable updatePollButtons = () -> {
@@ -2222,6 +2230,7 @@ public class MainActivity extends AppCompatActivity {
         if (isStreamerMode) {
             applyStreamerBlur(tvSettingsStatus, true);
             applyStreamerBlur(dlgEditHost, true);
+            applyStreamerBlur(dlgEditToken, true);
             applyStreamerBlur(spinnerNotifyAccounts, true);
         }
 
@@ -2231,11 +2240,12 @@ public class MainActivity extends AppCompatActivity {
         dlgBtnConnect.setOnClickListener(v -> {
             String newHost = dlgEditHost.getText().toString().trim();
             String newPortStr = dlgEditPort.getText().toString().trim();
+            currentToken = dlgEditToken.getText().toString().trim();
             editHost.setText(newHost);
             editPort.setText(newPortStr);
             currentHost = newHost;
             try { currentPort = Integer.parseInt(newPortStr); } catch (Exception ignored) { }
-            prefs.edit().putString(KEY_HOST, currentHost).putInt(KEY_PORT, currentPort).apply();
+            prefs.edit().putString(KEY_HOST, currentHost).putInt(KEY_PORT, currentPort).putString(KEY_TOKEN, currentToken).apply();
             AppLogger.i("Settings", "Saved host settings: " + currentHost + ":" + currentPort);
             connectToServer(true);
             dialog.dismiss();
@@ -2362,7 +2372,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void fetchTabs() {
-        ApiClient.getAsync(getBaseUrl() + "/api/tabs", new ApiClient.Callback<String>() {
+        ApiClient.getAsync(getBaseUrl() + "/api/tabs", getRequestHeaders(), 15000, new ApiClient.Callback<String>() {
             @Override
             public void onSuccess(String result) {
                 try {
@@ -2461,7 +2471,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void fetchSavedAccounts() {
-        ApiClient.getAsync(getBaseUrl() + "/api/accounts", new ApiClient.Callback<String>() {
+        ApiClient.getAsync(getBaseUrl() + "/api/accounts", getRequestHeaders(), 15000, new ApiClient.Callback<String>() {
             @Override
             public void onSuccess(String result) {
                 parseSavedAccounts(result);
@@ -2469,7 +2479,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onError(Exception error) {
-                ApiClient.getAsync(getBaseUrl() + "/api/accounts/saved", new ApiClient.Callback<String>() {
+                ApiClient.getAsync(getBaseUrl() + "/api/accounts/saved", getRequestHeaders(), 15000, new ApiClient.Callback<String>() {
                     @Override
                     public void onSuccess(String result) {
                         parseSavedAccounts(result);
@@ -3040,7 +3050,7 @@ public class MainActivity extends AppCompatActivity {
 
     // ARMY QUEUE (MANAGER SQUADS)
     private void pollArmyQueue() {
-        ApiClient.getAsync(getBaseUrl() + "/api/army/queue", new ApiClient.Callback<String>() {
+        ApiClient.getAsync(getBaseUrl() + "/api/army/queue", getRequestHeaders(), 15000, new ApiClient.Callback<String>() {
             @Override
             public void onSuccess(String result) {
                 try {
@@ -3361,7 +3371,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void fetchScripts() {
-        ApiClient.getAsync(getBaseUrl() + "/api/scripts", new ApiClient.Callback<String>() {
+        ApiClient.getAsync(getBaseUrl() + "/api/scripts", getRequestHeaders(), 15000, new ApiClient.Callback<String>() {
             @Override
             public void onSuccess(String result) {
                 try {

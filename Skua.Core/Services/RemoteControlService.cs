@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,6 +58,9 @@ public class RemoteControlService : IRemoteControlService
     private bool _isRunning;
     private int _port = 8088;
     private readonly object _lock = new();
+    private readonly SemaphoreSlim _clientSlots = new(16, 16);
+    private volatile string _authToken = string.Empty;
+    private const int MaximumRequestBodyBytes = 1024 * 1024;
     private DateTime _serverStartTime = DateTime.UtcNow;
     private readonly System.Collections.Concurrent.ConcurrentQueue<ChatMessageDto> _chatMessages = new();
     private bool _chatHooked = false;
@@ -306,6 +310,27 @@ public class RemoteControlService : IRemoteControlService
             if (clientSettings != null && !clientSettings.RemoteControlServerEnabled)
                 return;
 
+            try
+            {
+                _authToken = Skua.Core.Utils.CryptoUtils.Decrypt(clientSettings?.RemoteControlAuthToken ?? string.Empty);
+                if (string.IsNullOrWhiteSpace(_authToken))
+                {
+                    _authToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                        .TrimEnd('=')
+                        .Replace('+', '-')
+                        .Replace('/', '_');
+                    _settingsService.Set("RemoteControlAuthToken", Skua.Core.Utils.CryptoUtils.Encrypt(_authToken));
+                }
+            }
+            catch (Exception ex)
+            {
+                _authToken = string.Empty;
+                System.Diagnostics.Trace.WriteLine($"[RemoteControlService] Refusing to start without a protected auth token: {ex.Message}");
+                return;
+            }
+
+            IPAddress listenAddress = clientSettings?.RemoteControlAllowLan == true ? IPAddress.Any : IPAddress.Loopback;
+
             bool isHost = HotKeys.IsHostProcess;
             bool isChild = !isHost && HotKeys.ParentHostProcessId > 0;
 
@@ -346,13 +371,13 @@ public class RemoteControlService : IRemoteControlService
                 try
                 {
                     _cts = new CancellationTokenSource();
-                    _listener = new TcpListener(IPAddress.Any, _port);
+                    _listener = new TcpListener(listenAddress, _port);
                     _listener.Start();
                     _serverStartTime = DateTime.UtcNow;
                     _isRunning = true;
                     _listenerTask = Task.Run(() => AcceptClientsAsync(_listener, _cts.Token));
                     bound = true;
-                    System.Diagnostics.Trace.WriteLine($"[RemoteControlService] Manager gateway server started on http://0.0.0.0:{_port}");
+                    System.Diagnostics.Trace.WriteLine($"[RemoteControlService] Manager gateway server started on http://{listenAddress}:{_port}");
                 }
                 catch (Exception ex)
                 {
@@ -395,13 +420,13 @@ public class RemoteControlService : IRemoteControlService
                 try
                 {
                     _cts = new CancellationTokenSource();
-                    _listener = new TcpListener(IPAddress.Any, _port);
+                    _listener = new TcpListener(listenAddress, _port);
                     _listener.Start();
                     _serverStartTime = DateTime.UtcNow;
                     _isRunning = true;
                     _listenerTask = Task.Run(() => AcceptClientsAsync(_listener, _cts.Token));
                     bound = true;
-                    System.Diagnostics.Trace.WriteLine($"[RemoteControlService] Gateway server started on http://0.0.0.0:{_port} (IsHost: {isHost})");
+                    System.Diagnostics.Trace.WriteLine($"[RemoteControlService] Gateway server started on http://{listenAddress}:{_port} (IsHost: {isHost})");
                 }
                 catch (Exception ex)
                 {
@@ -501,7 +526,12 @@ public class RemoteControlService : IRemoteControlService
             try
             {
                 TcpClient client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
-                _ = Task.Run(() => HandleClientAsync(client, token), token);
+                if (!_clientSlots.Wait(0))
+                {
+                    client.Dispose();
+                    continue;
+                }
+                _ = HandleClientWithSlotAsync(client, token);
             }
             catch (OperationCanceledException)
             {
@@ -514,6 +544,18 @@ public class RemoteControlService : IRemoteControlService
                 System.Diagnostics.Trace.WriteLine($"[RemoteControlService] Accept error: {ex.Message}");
                 await Task.Delay(100, token).ConfigureAwait(false);
             }
+        }
+    }
+
+    private async Task HandleClientWithSlotAsync(TcpClient client, CancellationToken token)
+    {
+        try
+        {
+            await HandleClientAsync(client, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _clientSlots.Release();
         }
     }
 
@@ -533,7 +575,9 @@ public class RemoteControlService : IRemoteControlService
         {
             try
             {
-                stream.ReadTimeout = 10000;
+                using CancellationTokenSource headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                headerTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                CancellationToken readToken = headerTimeout.Token;
                 stream.WriteTimeout = 15000;
 
                 byte[] buffer = new byte[8192];
@@ -543,7 +587,7 @@ public class RemoteControlService : IRemoteControlService
 
                 while (headerEndIndex == -1 && ms.Length < 32768)
                 {
-                    int read = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                    int read = await stream.ReadAsync(buffer, 0, buffer.Length, readToken).ConfigureAwait(false);
                     if (read <= 0) return;
                     ms.Write(buffer, 0, read);
 
@@ -597,7 +641,13 @@ public class RemoteControlService : IRemoteControlService
                 }
 
                 string body = string.Empty;
-                if (contentLength > 0 && contentLength < 10 * 1024 * 1024)
+                if (contentLength > MaximumRequestBodyBytes)
+                {
+                    await SendJsonResponseAsync(stream, 413, RemoteActionResult.Fail("Request body is too large.")).ConfigureAwait(false);
+                    return;
+                }
+
+                if (contentLength > 0)
                 {
                     int bodyStart = headerEndIndex + headerDelimiterLength;
                     int bodyAlreadyRead = rawData.Length - bodyStart;
@@ -613,7 +663,7 @@ public class RemoteControlService : IRemoteControlService
                     int offset = copyLen;
                     while (remaining > 0)
                     {
-                        int read = await stream.ReadAsync(bodyBytes, offset, remaining, token).ConfigureAwait(false);
+                        int read = await stream.ReadAsync(bodyBytes, offset, remaining, readToken).ConfigureAwait(false);
                         if (read <= 0) break;
                         offset += read;
                         remaining -= read;
@@ -628,6 +678,7 @@ public class RemoteControlService : IRemoteControlService
                     return;
                 }
 
+                headerTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
                 await RouteRequestAsync(stream, method, path, queryString, body, headers, token).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -672,6 +723,14 @@ public class RemoteControlService : IRemoteControlService
         try
         {
             string lowerPath = path.ToLowerInvariant();
+
+            // Keep discovery available to the Android LAN scanner; all data and control routes require a bearer token.
+            bool publicPing = method.Equals("GET", StringComparison.OrdinalIgnoreCase) && lowerPath == "/api/ping";
+            if (!publicPing && !IsAuthorized(headers))
+            {
+                await SendJsonResponseAsync(stream, 401, RemoteActionResult.Fail("A valid bearer token is required.")).ConfigureAwait(false);
+                return;
+            }
 
             // When running in Host Gateway or Manager mode, proxy API requests or serve fleet commands
             if (HotKeys.IsHostProcess || IsManagerMode)
@@ -1596,6 +1655,20 @@ public class RemoteControlService : IRemoteControlService
         {
             await SendJsonResponseAsync(stream, 500, new { error = ex.Message }).ConfigureAwait(false);
         }
+    }
+
+    private bool IsAuthorized(Dictionary<string, string> headers)
+    {
+        if (string.IsNullOrEmpty(_authToken)
+            || !headers.TryGetValue("Authorization", out string? authorization)
+            || !authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string supplied = authorization[7..].Trim();
+        byte[] expectedBytes = Encoding.UTF8.GetBytes(_authToken);
+        byte[] suppliedBytes = Encoding.UTF8.GetBytes(supplied);
+        return suppliedBytes.Length == expectedBytes.Length
+            && CryptographicOperations.FixedTimeEquals(suppliedBytes, expectedBytes);
     }
 
     private int ResolveChildPort(int preferredPid, out int resolvedPid)
@@ -4172,8 +4245,10 @@ public class RemoteControlService : IRemoteControlService
             200 => "OK",
             204 => "No Content",
             400 => "Bad Request",
+            401 => "Unauthorized",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            413 => "Payload Too Large",
             _ => "Internal Error"
         };
         await SendResponseAsync(stream, statusCode, statusText, "application/json; charset=utf-8", bytes).ConfigureAwait(false);
@@ -4185,9 +4260,6 @@ public class RemoteControlService : IRemoteControlService
         header.Append($"HTTP/1.1 {statusCode} {statusText}\r\n");
         header.Append($"Content-Type: {contentType}\r\n");
         header.Append($"Content-Length: {bodyBytes.Length}\r\n");
-        header.Append("Access-Control-Allow-Origin: *\r\n");
-        header.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
-        header.Append("Access-Control-Allow-Headers: Content-Type, Authorization\r\n");
         header.Append("Connection: close\r\n\r\n");
 
         byte[] headerBytes = Encoding.UTF8.GetBytes(header.ToString());
@@ -4526,6 +4598,18 @@ public class RemoteControlService : IRemoteControlService
     <div id="toast" class="toast">Action executed</div>
 
     <script>
+        let remoteToken = sessionStorage.getItem('vibeskuaRemoteToken') || '';
+        if (!remoteToken) {
+            remoteToken = window.prompt('Enter the VibeSkua remote-control bearer token:') || '';
+            if (remoteToken) sessionStorage.setItem('vibeskuaRemoteToken', remoteToken.trim());
+        }
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (input, init = {}) => {
+            const headers = new Headers(init.headers || {});
+            if (remoteToken) headers.set('Authorization', 'Bearer ' + remoteToken.trim());
+            return originalFetch(input, { ...init, headers });
+        };
+
         let allScripts = [];
 
         function showToast(msg) {

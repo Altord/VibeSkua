@@ -44,7 +44,7 @@ The companion provides remote access to supported client and account information
 - Drops, inventory, quests, temporary items, and chat information.
 - Connection recovery and configurable notifications.
 
-The remote-control service uses port **8088** by default. Configure the host address and port in the companion to match the computer running VibeSkua. Keep remote access on trusted networks and only expose it beyond your local network if you understand and have configured the associated network security.
+Remote control is disabled by default and listens on loopback when enabled. To connect the Android companion from another device, enable the server and **Allow Remote Control from LAN** in VibeSkua's application options, then copy the generated **Remote Control Token** into the companion's connection settings. Requests other than the discovery ping require this bearer token. The LAN connection is still HTTP, so use it only on a trusted local network; use a VPN or another encrypted tunnel when traffic crosses an untrusted network.
 
 ### Automation and scripting
 

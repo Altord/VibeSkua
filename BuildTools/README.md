@@ -22,6 +22,8 @@ Run:
 
 The generated APK is copied to the repository root and the Android project folder.
 
+Release APKs are no longer signed with the public Android debug key. To create an installable release build, set `VIBESKUA_RELEASE_KEYSTORE`, `VIBESKUA_RELEASE_STORE_PASSWORD`, `VIBESKUA_RELEASE_KEY_ALIAS`, and `VIBESKUA_RELEASE_KEY_PASSWORD` before building. Without all four values, Gradle creates an unsigned release APK; do not distribute it. The Windows release workflow does not attach the checked-in APK.
+
 ## Internal helpers
 
 - `package-build.ps1` compiles the ActionScript client and assembles the Windows output.

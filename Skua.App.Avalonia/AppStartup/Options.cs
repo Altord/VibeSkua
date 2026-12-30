@@ -104,6 +104,17 @@ internal class Options
 
     internal static ApplicationOptionsViewModel CreateAppOptions(IServiceProvider s)
     {
+        ISettingsService settingsService = s.GetRequiredService<ISettingsService>();
+        string remoteToken = CryptoUtils.Decrypt(settingsService.GetClient().RemoteControlAuthToken);
+        if (string.IsNullOrWhiteSpace(remoteToken))
+        {
+            remoteToken = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+                .TrimEnd('=')
+                .Replace('+', '-')
+                .Replace('/', '_');
+            settingsService.Set("RemoteControlAuthToken", CryptoUtils.Encrypt(remoteToken));
+        }
+
         List<DisplayOptionItemViewModelBase> appOptions = new()
         {
             CreateSettingOptionItem<bool>("Show Username in Title", "Whether to display logged-in character name in window title", "ShowUsernameInTitle"),
@@ -148,6 +159,24 @@ internal class Options
                     remoteService.Start();
                 }
             }), s.GetRequiredService<ISettingsService>().Get<int>("RemoteControlPort")),
+            new CommandOptionItemViewModel<bool>("Allow Remote Control from LAN", "Allow devices on your local network to connect. Requests still require the bearer token; HTTP traffic is not encrypted, so use only on a trusted LAN.", "RemoteControlAllowLan", new RelayCommand<bool>(enabled =>
+            {
+                Ioc.Default.GetRequiredService<ISettingsService>().Set("RemoteControlAllowLan", enabled);
+                var remoteService = Ioc.Default.GetService<IRemoteControlService>();
+                if (remoteService != null && remoteService.IsRunning)
+                {
+                    remoteService.Stop();
+                    remoteService.Start();
+                }
+            }), s.GetRequiredService<ISettingsService>().Get<bool>("RemoteControlAllowLan")),
+            new CommandOptionItemViewModel<string>("Remote Control Token", "Copy this generated bearer token into the Android companion. Restart all VibeSkua windows after changing it.", "RemoteControlAuthToken", new RelayCommand<string>(value =>
+            {
+                ISettingsService settings = Ioc.Default.GetRequiredService<ISettingsService>();
+                string token = value?.Trim() ?? string.Empty;
+                if (!string.IsNullOrEmpty(token) && token.Length < 32)
+                    return;
+                settings.Set("RemoteControlAuthToken", string.IsNullOrEmpty(token) ? string.Empty : Skua.Core.Utils.CryptoUtils.Encrypt(token));
+            }), remoteToken),
             CreateSettingOptionItem<bool>("Notify on Script Started", "Send alerts and initial statistics when a script starts running", "WebhookNotifyStarted"),
             CreateSettingOptionItem<bool>("Notify on Script Stopped", "Send session summary and statistics when a script finishes or stops", "WebhookNotifyStopped"),
             CreateSettingOptionItem<bool>("Notify on Script Crashed", "Send alerts when a script crashes with an error", "WebhookNotifyCrashed"),

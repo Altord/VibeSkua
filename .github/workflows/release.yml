@@ -117,21 +117,6 @@ jobs:
               throw "No release artifacts were found in Build\Releases."
           }
 
-          $rootApk = Join-Path $PWD "skua-remote.apk"
-          if (Test-Path $rootApk) {
-              Write-Host "Adding root APK to release assets: $rootApk"
-              $files += $rootApk
-          } else {
-              $anyApk = Get-ChildItem -Path "." -Filter "*.apk" -File | Select-Object -First 1
-              if ($anyApk) {
-                  Write-Host "Adding APK to release assets: $($anyApk.FullName)"
-                  $files += $anyApk.FullName
-              } elseif (Test-Path "Skua.App.Android\skua-remote.apk") {
-                  Write-Host "Adding Android APK to release assets: Skua.App.Android\skua-remote.apk"
-                  $files += (Resolve-Path "Skua.App.Android\skua-remote.apk").Path
-              }
-          }
-
           Write-Host "Publishing assets to tag $tag..."
           $notesFile = "RELEASE_NOTES.md"
           if (Test-Path "RELEASE_NOTES.md") {

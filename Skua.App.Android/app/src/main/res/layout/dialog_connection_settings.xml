@@ -98,6 +98,29 @@
             android:singleLine="true"
             android:layout_marginBottom="16dp" />
 
+        <!-- Bearer token copied from VibeSkua's Remote Control Token setting -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Remote Control Token"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="4dp" />
+
+        <EditText
+            android:id="@+id/editAuthToken"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/edittext_bg"
+            android:hint="Paste token from VibeSkua settings"
+            android:textColor="@color/white"
+            android:textColorHint="@color/text_muted"
+            android:inputType="textPassword|textNoSuggestions"
+            android:imeOptions="actionDone"
+            android:singleLine="true"
+            android:layout_marginBottom="16dp" />
+
         <!-- Connection Action Buttons -->
         <Button
             android:id="@+id/btnConnect"
