@@ -9,6 +9,7 @@ using Skua.Core.Models;
 using Skua.Core.Models.Servers;
 using Skua.Core.Utils;
 using Skua.Shared.Avalonia.ViewModels;
+using System.Collections.Concurrent;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -16,6 +17,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Skua.App.Avalonia.ViewModels.Packets;
@@ -27,6 +29,11 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
     private readonly IFileDialogService _fileDialog;
     private readonly InterceptorLogger _logger;
     private readonly List<PacketLogFilterViewModel> _allPacketFilters;
+    private readonly ConcurrentQueue<InterceptedPacketViewModel> _pendingPackets = new();
+    private const int MaxPendingPackets = 2048;
+    private const int PacketsPerUiBatch = 128;
+    private int _pendingPacketCount;
+    private int _packetDrainScheduled;
 
     [ObservableProperty]
     private Server? _selectedServer;
@@ -137,21 +144,44 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
 
     private void OnPacketIntercepted(InterceptedPacketViewModel packet)
     {
-        Dispatcher.UIThread.Post(() =>
-        {
-            Packets.Add(packet);
-            if (Packets.Count > 1000)
-            {
-                // FilteredPackets keeps Packets' order, so the oldest packet can only be its first item
-                InterceptedPacketViewModel evicted = Packets[0];
-                Packets.RemoveAt(0);
-                if (FilteredPackets.Count > 0 && ReferenceEquals(FilteredPackets[0], evicted))
-                    FilteredPackets.RemoveAt(0);
-            }
+        _pendingPackets.Enqueue(packet);
+        if (Interlocked.Increment(ref _pendingPacketCount) > MaxPendingPackets
+            && _pendingPackets.TryDequeue(out _))
+            Interlocked.Decrement(ref _pendingPacketCount);
 
-            if (MatchesPacket(packet))
-                FilteredPackets.Add(packet);
-        });
+        if (Interlocked.Exchange(ref _packetDrainScheduled, 1) == 0)
+            Dispatcher.UIThread.Post(DrainPendingPackets);
+    }
+
+    private void DrainPendingPackets()
+    {
+        try
+        {
+            int drained = 0;
+            while (drained < PacketsPerUiBatch && _pendingPackets.TryDequeue(out InterceptedPacketViewModel packet))
+            {
+                drained++;
+                Interlocked.Decrement(ref _pendingPacketCount);
+                Packets.Add(packet);
+                if (Packets.Count > 1000)
+                {
+                    // FilteredPackets keeps Packets' order, so the oldest packet can only be its first item.
+                    InterceptedPacketViewModel evicted = Packets[0];
+                    Packets.RemoveAt(0);
+                    if (FilteredPackets.Count > 0 && ReferenceEquals(FilteredPackets[0], evicted))
+                        FilteredPackets.RemoveAt(0);
+                }
+
+                if (MatchesPacket(packet))
+                    FilteredPackets.Add(packet);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _packetDrainScheduled, 0);
+            if (!_pendingPackets.IsEmpty && Interlocked.Exchange(ref _packetDrainScheduled, 1) == 0)
+                Dispatcher.UIThread.Post(DrainPendingPackets, DispatcherPriority.Background);
+        }
     }
 
     partial void OnPacketSearchTextChanged(string value)
