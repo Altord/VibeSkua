@@ -406,7 +406,10 @@ public partial class App : Application
 
         try
         {
-            Ioc.Default.GetService<IRemoteControlService>()?.Start();
+            // The host owns the tab/control API. Embedded clients share that host and must not
+            // each try to bind another listener to the same port.
+            if (Skua.Core.AppStartup.HotKeys.IsHostProcess)
+                Ioc.Default.GetService<IRemoteControlService>()?.Start();
         }
         catch (Exception ex)
         {
