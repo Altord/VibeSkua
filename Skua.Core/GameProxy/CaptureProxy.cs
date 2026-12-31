@@ -1,10 +1,12 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using System.Buffers;
 using Skua.Core.Interfaces;
 using Skua.Core.Models;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Skua.Core.GameProxy;
@@ -13,6 +15,7 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
 {
     // Generous local safety limit, not a server protocol limit.
     private const int MaxDecompressedPacketBytes = 16 * 1024 * 1024;
+    private const int MaxPooledPacketBytes = 64 * 1024;
 
     private readonly IDiagnosticsService _diagnostics;
     private long _outboundBytes;
@@ -26,6 +29,9 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
     private long _activeStreams;
     private CancellationTokenSource? _captureProxyCTS;
     private readonly object _lifecycleLock = new();
+    private IInterceptor[] _orderedInterceptors = Array.Empty<IInterceptor>();
+    private ulong _interceptorFingerprint;
+    private bool _hasInterceptorFingerprint;
 
     /// <summary>
     /// The default port for the capture proxy to run on.
@@ -203,33 +209,42 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
                         continue;
                     }
 
-                    byte[] data = cpacket.ToArray();
+                    int dataLength = cpacket.Count;
+                    bool pooled = dataLength <= MaxPooledPacketBytes;
+                    byte[] data = pooled
+                        ? ArrayPool<byte>.Shared.Rent(dataLength + 1)
+                        : new byte[dataLength + 1];
+                    cpacket.CopyTo(data, 0);
                     cpacket.Clear();
+                    data[dataLength] = 0;
 
-                    string content = Encoding.UTF8.GetString(data);
-                    bool compressed = !outbound && _TryUnpack(content, out content);
-                    MessageInfo message = new(content);
-                    if (outbound)
+                    try
                     {
-                        Interlocked.Increment(ref _outboundPackets);
-                        Interlocked.Add(ref _outboundBytes, data.Length);
-                    }
-                    else
-                    {
-                        Interlocked.Increment(ref _inboundPackets);
-                        Interlocked.Add(ref _inboundBytes, data.Length);
-                    }
+                        if (outbound)
+                        {
+                            Interlocked.Increment(ref _outboundPackets);
+                            Interlocked.Add(ref _outboundBytes, dataLength);
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref _inboundPackets);
+                            Interlocked.Add(ref _inboundBytes, dataLength);
+                        }
 
-                    IInterceptor[] currentInterceptors;
-                    lock (Interceptors)
-                    {
-                        currentInterceptors = Interceptors.Count == 0
-                            ? Array.Empty<IInterceptor>()
-                            : Interceptors.OrderBy(i => i.Priority).ToArray();
-                    }
+                        IInterceptor[] currentInterceptors = GetOrderedInterceptors();
+                        if (currentInterceptors.Length == 0)
+                        {
+                            // Most clients do not inspect packets. Forward the original bytes directly and avoid
+                            // decoding, decompression, message construction, and a packet-sized GC allocation.
+                            if (token.IsCancellationRequested || !target.Connected || !destination.Connected)
+                                break;
+                            await destStream.WriteAsync(data.AsMemory(0, dataLength + 1), token).ConfigureAwait(false);
+                            continue;
+                        }
 
-                    if (currentInterceptors.Length > 0)
-                    {
+                        string content = Encoding.UTF8.GetString(data, 0, dataLength);
+                        bool compressed = !outbound && _TryUnpack(content, out content);
+                        MessageInfo message = new(content);
                         long interceptorStart = Stopwatch.GetTimestamp();
                         foreach (IInterceptor interceptor in currentInterceptors)
                         {
@@ -237,22 +252,33 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
                             Interlocked.Increment(ref _interceptorInvocations);
                         }
                         Interlocked.Add(ref _interceptorElapsedTicks, Stopwatch.GetTimestamp() - interceptorStart);
-                    }
 
-                    if (token.IsCancellationRequested || !target.Connected || !destination.Connected)
-                        break;
+                        if (token.IsCancellationRequested || !target.Connected || !destination.Connected)
+                            break;
 
-                    if (message.Send)
-                    {
-                        byte[] contentBytes = message.Content == content ? data
-                            : compressed ? _Pack(message.Content) : Encoding.UTF8.GetBytes(message.Content);
-                        byte[] msg = new byte[contentBytes.Length + 1];
-                        Buffer.BlockCopy(contentBytes, 0, msg, 0, contentBytes.Length);
-                        await destStream.WriteAsync(msg, token).ConfigureAwait(false);
+                        if (message.Send)
+                        {
+                            if (message.Content == content)
+                            {
+                                await destStream.WriteAsync(data.AsMemory(0, dataLength + 1), token).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                byte[] contentBytes = compressed ? _Pack(message.Content) : Encoding.UTF8.GetBytes(message.Content);
+                                byte[] messageBytes = new byte[contentBytes.Length + 1];
+                                Buffer.BlockCopy(contentBytes, 0, messageBytes, 0, contentBytes.Length);
+                                await destStream.WriteAsync(messageBytes, token).ConfigureAwait(false);
+                            }
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref _forwardingDrops);
+                        }
                     }
-                    else
+                    finally
                     {
-                        Interlocked.Increment(ref _forwardingDrops);
+                        if (pooled)
+                            ArrayPool<byte>.Shared.Return(data);
                     }
                 }
             }
@@ -276,6 +302,34 @@ public partial class CaptureProxy : ObservableRecipient, ICaptureProxy
             destStream?.Dispose();
             try { target.Close(); } catch { }
             try { destination.Close(); } catch { }
+        }
+    }
+
+    private IInterceptor[] GetOrderedInterceptors()
+    {
+        lock (Interceptors)
+        {
+            if (Interceptors.Count == 0)
+                return Array.Empty<IInterceptor>();
+
+            // Interceptors is a public List for compatibility, so detect in-place list/priority changes without
+            // allocating a new array on every packet. Sorting and allocation happen only when it actually changes.
+            ulong fingerprint = 14695981039346656037UL;
+            fingerprint = (fingerprint ^ (uint)Interceptors.Count) * 1099511628211UL;
+            foreach (IInterceptor interceptor in Interceptors)
+            {
+                fingerprint = (fingerprint ^ (uint)RuntimeHelpers.GetHashCode(interceptor)) * 1099511628211UL;
+                fingerprint = (fingerprint ^ (uint)interceptor.Priority) * 1099511628211UL;
+            }
+
+            if (!_hasInterceptorFingerprint || fingerprint != _interceptorFingerprint)
+            {
+                _orderedInterceptors = Interceptors.OrderBy(interceptor => interceptor.Priority).ToArray();
+                _interceptorFingerprint = fingerprint;
+                _hasInterceptorFingerprint = true;
+            }
+
+            return _orderedInterceptors;
         }
     }
 
