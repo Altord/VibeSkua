@@ -36,6 +36,8 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
         (AuraDeactivated?.GetInvocationList().Length ?? 0) +
         (AuraStackChanged?.GetInvocationList().Length ?? 0);
 
+    private bool HasSubscribers => AuraActivated is not null || AuraDeactivated is not null || AuraStackChanged is not null;
+
     private class AuraState
     {
         public string Name { get; init; } = string.Empty;
@@ -60,11 +62,11 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
         {
             switch (IsMonitoring)
             {
-                case false when SubscriberCount > 0:
+                case false when HasSubscribers:
                     IsMonitoring = true;
                     _pollTimer.Change(0, pollIntervalMs);
                     break;
-                case true when SubscriberCount == 0:
+                case true when !HasSubscribers:
                     IsMonitoring = false;
                     _pollTimer.Change(Timeout.Infinite, Timeout.Infinite);
                     _selfAuraStates.Clear();
@@ -104,7 +106,7 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
         try
         {
-            if (SubscriberCount == 0)
+            if (!HasSubscribers)
             {
                 StopMonitoring();
                 return;
@@ -172,16 +174,9 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
             }
         }
 
-        List<string> keysToRemove = new();
-        foreach (KeyValuePair<string, AuraState> kvp in stateDict)
+        foreach (string key in stateDict.Keys)
         {
-            if (!currentAuraNames.Contains(kvp.Key))
-                keysToRemove.Add(kvp.Key);
-        }
-
-        foreach (string key in keysToRemove)
-        {
-            if (stateDict.TryRemove(key, out AuraState? removedState))
+            if (!currentAuraNames.Contains(key) && stateDict.TryRemove(key, out AuraState? removedState))
             {
                 AuraDeactivated?.Invoke(removedState.Name, subject);
             }
