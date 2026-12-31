@@ -588,16 +588,17 @@ public class UnifiedSettingsService
         {
             if (File.Exists(ClientFileSources.SkuaSettingsDIR))
             {
-                SettingsRoot? loaded = ReadSettingsFile();
+                SettingsRoot? loaded = ReadSettingsFile(out bool hasSecretsToMigrate);
 
                 if (loaded != null)
                 {
                     _root = loaded;
-                    if (CleanupDeprecatedKeys())
+                    if (CleanupDeprecatedKeys() || hasSecretsToMigrate)
                     {
-                        // The loaded values are good either way; a failed cleanup save is retried by the next save.
+                        // Rewrite legacy settings once so old plaintext/weakly encrypted secrets are protected.
+                        // A failed migration is retried on the next successful settings write.
                         try { SaveSettings(); }
-                        catch (Exception ex) { Console.WriteLine($"Error saving settings cleanup: {ex.Message}"); }
+                        catch (Exception ex) { Console.WriteLine($"Error saving settings migration: {ex.Message}"); }
                     }
                 }
                 else
@@ -680,9 +681,15 @@ public class UnifiedSettingsService
     /// Reads and normalizes the settings file; null when it holds no settings object. Throws on a read or parse
     /// error. Call with the file mutex held.
     /// </summary>
-    private SettingsRoot? ReadSettingsFile()
+    private SettingsRoot? ReadSettingsFile() => ReadSettingsFile(out _, checkForSecretMigration: false);
+
+    private SettingsRoot? ReadSettingsFile(out bool hasSecretsToMigrate)
+        => ReadSettingsFile(out hasSecretsToMigrate, checkForSecretMigration: true);
+
+    private SettingsRoot? ReadSettingsFile(out bool hasSecretsToMigrate, bool checkForSecretMigration)
     {
         string json = RetryFileAccess(() => File.ReadAllText(ClientFileSources.SkuaSettingsDIR));
+        hasSecretsToMigrate = checkForSecretMigration && HasSecretsToMigrate(json);
         SettingsRoot? loaded = JsonSerializer.Deserialize<SettingsRoot>(json, GetJsonOptions());
         if (loaded == null)
             return null;
@@ -698,6 +705,48 @@ public class UnifiedSettingsService
         loaded.Client.InitializeDefaults();
         loaded.Manager.InitializeDefaults();
         return loaded;
+    }
+
+    private static bool HasSecretsToMigrate(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        return HasSecretsToMigrate(document.RootElement);
+    }
+
+    private static bool HasSecretsToMigrate(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                bool isSecret = property.Name.Equals("Password", StringComparison.OrdinalIgnoreCase)
+                    || property.Name.Equals("UserGitHubToken", StringComparison.OrdinalIgnoreCase)
+                    || property.Name.Equals("DiscordWebhookUrl", StringComparison.OrdinalIgnoreCase)
+                    || property.Name.Equals("NexusWebhookUrl", StringComparison.OrdinalIgnoreCase)
+                    || property.Name.Equals("RemoteControlAuthToken", StringComparison.OrdinalIgnoreCase);
+
+                if (isSecret && property.Value.ValueKind == JsonValueKind.String)
+                {
+                    string? value = property.Value.GetString();
+                    if (!string.IsNullOrEmpty(value)
+                        && !value.StartsWith("dpapi:", StringComparison.Ordinal))
+                        return true;
+                }
+
+                if (HasSecretsToMigrate(property.Value))
+                    return true;
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+            {
+                if (HasSecretsToMigrate(item))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private void SaveSettings()

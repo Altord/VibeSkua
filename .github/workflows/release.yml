@@ -75,6 +75,11 @@ jobs:
               throw "Solution build failed with exit code $LASTEXITCODE."
           }
 
+          dotnet test Skua.Tests/Skua.Tests.csproj --configuration Release --no-build --no-restore --verbosity minimal
+          if ($LASTEXITCODE -ne 0) {
+              throw "Test suite failed with exit code $LASTEXITCODE."
+          }
+
           ./BuildTools/package-build.ps1
 
       - name: Verify bundled FFDec Java runtime
