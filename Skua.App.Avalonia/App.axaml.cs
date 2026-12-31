@@ -111,9 +111,12 @@ public partial class App : Application
             try
             {
                 Ioc.Default.GetRequiredService<IDiagnosticsService>().Start();
-                ISettingsService settings = Ioc.Default.GetRequiredService<ISettingsService>();
-                settings.SetApplicationVersion();
-                FlashTrustManager.EnsureTrustFile();
+                if (Skua.Core.AppStartup.HotKeys.IsHostProcess)
+                {
+                    ISettingsService settings = Ioc.Default.GetRequiredService<ISettingsService>();
+                    settings.SetApplicationVersion();
+                    FlashTrustManager.EnsureTrustFile();
+                }
             }
             catch { }
         });

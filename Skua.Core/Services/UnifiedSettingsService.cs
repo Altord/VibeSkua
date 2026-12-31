@@ -908,8 +908,11 @@ public class UnifiedSettingsService
             {
                 mutexAcquired = AcquireFileMutex();
                 RefreshFromFile();
-                _root.Shared.ApplicationVersion = ClientFileSources.AssemblyVersion;
-                SaveSettings();
+                if (!string.Equals(_root.Shared.ApplicationVersion, ClientFileSources.AssemblyVersion, StringComparison.Ordinal))
+                {
+                    _root.Shared.ApplicationVersion = ClientFileSources.AssemblyVersion;
+                    SaveSettings();
+                }
             }
             catch (Exception ex) when (IsFileAccessError(ex))
             {
