@@ -2,6 +2,7 @@ using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
 using Skua.Core.Models.Auras;
 using System.Collections.Concurrent;
+using System.Threading;
 
 namespace Skua.Core.Services;
 
@@ -17,6 +18,7 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
     private readonly ConcurrentDictionary<string, AuraState> _targetAuraStates = new();
     private readonly object _lockObject = new();
     private bool _disposed;
+    private int _polling;
 
 
     public event Action<string, DateTimeOffset, float, float, SubjectType>? AuraActivated;
@@ -96,24 +98,30 @@ public class AuraMonitorService : IAuraMonitorService, IDisposable, IAsyncDispos
 
     private void PollAuras(object? state)
     {
-        if (_disposed) return;
-
-        if (SubscriberCount == 0)
-        {
-            StopMonitoring();
-            return;
-        }
-
-        if (!IsMonitoring) return;
+        // Timer callbacks may overlap when a Flash read takes longer than the polling interval.
+        // Skip that tick instead of stacking more reads against the game's UI thread.
+        if (_disposed || Interlocked.Exchange(ref _polling, 1) != 0) return;
 
         try
         {
+            if (SubscriberCount == 0)
+            {
+                StopMonitoring();
+                return;
+            }
+
+            if (!IsMonitoring) return;
+
             CheckAuras(_selfAuras.Auras, _selfAuraStates, SubjectType.Self);
 
             CheckAuras(_targetAuras.Auras, _targetAuraStates, SubjectType.Target);
         }
         catch
         {
+        }
+        finally
+        {
+            Volatile.Write(ref _polling, 0);
         }
     }
 

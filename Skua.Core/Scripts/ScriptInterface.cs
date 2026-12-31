@@ -17,7 +17,6 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
 {
     private CancellationTokenSource? ScriptInterfaceCTS;
     private readonly Thread ScriptInterfaceThread;
-    private GameStateChannel? _stateChannel;
     private const int _timerDelay = 20;
     // The connection state costs several Flash calls, which all wait for the game's own thread.
     private const int _stateDelay = 100;
@@ -166,11 +165,6 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
             applicationVersion = applicationVersion[..versionSuffix];
 
         Version = Version.Parse(applicationVersion);
-
-        _stateChannel = new GameStateChannel(_ => { }, 100);
-        _stateChannel.Start();
-        if (events is ScriptEvent scriptEvent)
-            scriptEvent.SetStateChannel(_stateChannel);
 
         Flash.FlashCall += HandleFlashCall;
         Messenger.Register<ScriptInterface, LogoutRequestedMessage, int>(this, (int)MessageChannels.GameEvents, (r, m) => r.CancelRelogin());
@@ -1053,13 +1047,6 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
                 }
                 ScriptInterfaceCTS?.Dispose();
                 ScriptInterfaceCTS = null;
-                if (_stateChannel != null)
-                {
-                    _stateChannel.StopAsync().GetAwaiter().GetResult();
-                    _stateChannel.Dispose();
-                    _stateChannel = null;
-                }
-
                 _reloginCTS?.Cancel();
                 _reloginCTS?.Dispose();
                 _reloginCTS = null;

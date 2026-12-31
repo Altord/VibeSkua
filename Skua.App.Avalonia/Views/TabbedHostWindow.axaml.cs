@@ -339,7 +339,7 @@ public partial class TabbedHostWindow : Window
     private readonly HashSet<string> _quickLaunchPending = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<Action<bool>>> _quickLaunchPendingCallbacks = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _quickLaunchFailed = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (Border Bubble, TextBlock Text)> _quickLaunchStatusBubbles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Border Bubble, TextBlock Text, string LastStatus)> _quickLaunchStatusBubbles = new(StringComparer.OrdinalIgnoreCase);
     private int _quickLaunchBatchId;
     private int _quickLaunchBatchTotal;
     private int _quickLaunchBatchCompleted;
@@ -2041,8 +2041,36 @@ public partial class TabbedHostWindow : Window
 
     private void UpdateQuickLaunchStatuses()
     {
-        foreach (KeyValuePair<string, (Border Bubble, TextBlock Text)> entry in _quickLaunchStatusBubbles)
-            SetQuickLaunchStatusBubble(entry.Value.Bubble, entry.Value.Text, GetQuickLaunchAccountStatus(entry.Key));
+        if (_quickLaunchStatusBubbles.Count == 0)
+            return;
+
+        // Scan shared process files once per tick. Doing this once per bubble made the cost grow as
+        // account count multiplied by active process count, including repeated Process lookups and JSON reads.
+        HashSet<string> runningAccounts = GetRunningAccountUsernames();
+        HashSet<string> launchingAccounts = new(StringComparer.OrdinalIgnoreCase);
+        foreach (TabInfo tabInfo in _tabs.Values)
+        {
+            if (tabInfo.LaunchCompletion != null && !string.IsNullOrWhiteSpace(tabInfo.Username))
+                launchingAccounts.Add(tabInfo.Username);
+        }
+
+        foreach (string username in _quickLaunchStatusBubbles.Keys.ToList())
+        {
+            (Border Bubble, TextBlock Text, string LastStatus) entry = _quickLaunchStatusBubbles[username];
+            string status = runningAccounts.Contains(username)
+                ? "Running"
+                : launchingAccounts.Contains(username) || _quickLaunchPending.Contains(username)
+                    ? "Launching"
+                    : _quickLaunchFailed.Contains(username)
+                        ? "Failed"
+                        : "Not running";
+
+            if (string.Equals(status, entry.LastStatus, StringComparison.Ordinal))
+                continue;
+
+            SetQuickLaunchStatusBubble(entry.Bubble, entry.Text, status);
+            _quickLaunchStatusBubbles[username] = (entry.Bubble, entry.Text, status);
+        }
     }
 
     private static void SetQuickLaunchStatusBubble(Border bubble, TextBlock text, string status)
@@ -2187,8 +2215,9 @@ public partial class TabbedHostWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = statusText
             };
-            SetQuickLaunchStatusBubble(statusBubble, statusText, GetQuickLaunchAccountStatus(account.Username));
-            _quickLaunchStatusBubbles[account.Username] = (statusBubble, statusText);
+            string accountStatus = GetQuickLaunchAccountStatus(account.Username);
+            SetQuickLaunchStatusBubble(statusBubble, statusText, accountStatus);
+            _quickLaunchStatusBubbles[account.Username] = (statusBubble, statusText, accountStatus);
             accountContent.Children.Add(statusBubble);
 
             CheckBox checkBox = new()
