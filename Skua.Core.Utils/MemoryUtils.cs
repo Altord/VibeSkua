@@ -69,20 +69,13 @@ public static class MemoryUtils
         }, null, interval, interval);
     }
 
-    /// <summary>
-    /// Forces a Garbage Collection pass and trims the process working set, 
-    /// significantly reducing the memory footprint of COM objects like the Flash Player.
-    /// </summary>
+    /// <summary>Asks Windows to trim this process's working set without forcing a managed collection.</summary>
     public static void TrimWorkingSet()
     {
         try
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: true);
                 SetProcessWorkingSetSize(GetCurrentProcess(), UIntPtr.MaxValue, UIntPtr.MaxValue);
-            }
         }
         catch 
         { 
