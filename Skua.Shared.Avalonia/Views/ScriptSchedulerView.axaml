@@ -6,6 +6,7 @@
              xmlns:vms="clr-namespace:Skua.Shared.Avalonia.ViewModels;assembly=Skua.Shared.Avalonia"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              x:DataType="vms:ScriptSchedulerViewModel"
+              x:CompileBindings="True"
              x:Name="Root"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="Skua.Shared.Avalonia.Views.ScriptSchedulerView">

@@ -4,7 +4,8 @@
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels"
              xmlns:viewModels="clr-namespace:Skua.Shared.Avalonia.ViewModels;assembly=Skua.Shared.Avalonia"
              x:Class="Skua.App.Avalonia.Views.BotWindowView"
-             x:DataType="vms:BotWindowViewModel">
+              x:DataType="vms:BotWindowViewModel"
+              x:CompileBindings="True">
   <Grid RowDefinitions="Auto,*" Margin="8" RowSpacing="8">
     <!-- Top Toolbar Navigation -->
     <Border Grid.Row="0"

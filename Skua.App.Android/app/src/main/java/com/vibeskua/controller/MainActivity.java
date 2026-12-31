@@ -241,7 +241,12 @@ public class MainActivity extends AppCompatActivity {
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         currentHost = prefs.getString(KEY_HOST, "");
         currentPort = prefs.getInt(KEY_PORT, 8088);
-        currentToken = prefs.getString(KEY_TOKEN, "");
+        try {
+            currentToken = SecureTokenStore.readAndMigrate(this, prefs, KEY_TOKEN);
+        } catch (Exception e) {
+            currentToken = "";
+            AppLogger.e("Security", "Saved remote token could not be opened. Enter it again in connection settings.");
+        }
         isStreamerMode = prefs.getBoolean(KEY_STREAMER_MODE, false);
 
         AppLogger.i("App", "VibeSkua Remote started. Saved host: '" + currentHost + "'");
@@ -2240,12 +2245,21 @@ public class MainActivity extends AppCompatActivity {
         dlgBtnConnect.setOnClickListener(v -> {
             String newHost = dlgEditHost.getText().toString().trim();
             String newPortStr = dlgEditPort.getText().toString().trim();
-            currentToken = dlgEditToken.getText().toString().trim();
+            String newToken = dlgEditToken.getText().toString().trim();
+            String protectedToken;
+            try {
+                protectedToken = SecureTokenStore.encrypt(this, newToken);
+            } catch (Exception e) {
+                AppLogger.e("Security", "Remote token could not be protected: " + e.getMessage());
+                Toast.makeText(this, "Could not securely save the token on this device.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            currentToken = newToken;
             editHost.setText(newHost);
             editPort.setText(newPortStr);
             currentHost = newHost;
             try { currentPort = Integer.parseInt(newPortStr); } catch (Exception ignored) { }
-            prefs.edit().putString(KEY_HOST, currentHost).putInt(KEY_PORT, currentPort).putString(KEY_TOKEN, currentToken).apply();
+            prefs.edit().putString(KEY_HOST, currentHost).putInt(KEY_PORT, currentPort).putString(KEY_TOKEN, protectedToken).apply();
             AppLogger.i("Settings", "Saved host settings: " + currentHost + ":" + currentPort);
             connectToServer(true);
             dialog.dismiss();

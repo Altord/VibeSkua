@@ -6,6 +6,7 @@
              xmlns:vms="clr-namespace:Skua.App.Avalonia.ViewModels"
              x:Class="Skua.App.Avalonia.Views.NotificationCenterView"
              x:DataType="vms:NotificationCenterViewModel"
+              x:CompileBindings="True"
              Background="{DynamicResource SkuaPageBrush}"
              mc:Ignorable="d" d:DesignWidth="560" d:DesignHeight="440">
   <UserControl.Styles>
