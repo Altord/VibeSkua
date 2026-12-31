@@ -90,7 +90,6 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
         }
 
         _logger = new InterceptorLogger(OnPacketIntercepted);
-        IsLogging = true;
 
         LoadServersAsync();
     }
@@ -327,9 +326,17 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
     protected override void OnActivated()
     {
         Messenger.Register<PacketInterceptorViewModel, PropertyChangedMessage<bool>>(this, RunningChanged);
+        IsLogging = true;
         OnPropertyChanged(nameof(Running));
         if (ServerList.Count == 0)
             LoadServersAsync();
+    }
+
+    protected override void OnDeactivated()
+    {
+        IsLogging = false;
+        Messenger.UnregisterAll(this);
+        base.OnDeactivated();
     }
 
     private void RunningChanged(PacketInterceptorViewModel recipient, PropertyChangedMessage<bool> message)
