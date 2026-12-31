@@ -12,7 +12,6 @@ internal static class LogTabs
     internal static IEnumerable<LogTabViewModel> CreateViewModels(IServiceProvider s)
     {
         ILogService logService = s.GetRequiredService<ILogService>();
-        IDispatcherService dispatcherService = s.GetRequiredService<IDispatcherService>();
         return new[]
         {
             Create("Debug", LogType.Debug),
@@ -20,6 +19,6 @@ internal static class LogTabs
             Create("Flash", LogType.Flash)
         };
 
-        LogTabViewModel Create(string title, LogType logType) => new(title, logService, dispatcherService, logType);
+        LogTabViewModel Create(string title, LogType logType) => new(title, logService, logType);
     }
 }

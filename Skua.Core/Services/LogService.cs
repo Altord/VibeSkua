@@ -27,9 +27,9 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         recipient.FlashLog($"{message.Function} Args[{message.Args.Length}] {(message.Args.Length > 0 ? $"= {{{string.Join(",", message.Args.Select(a => a?.ToString()))}}}" : string.Empty)}");
     }
 
-    private readonly List<string> _debugLogs = new();
-    private readonly List<string> _scriptLogs = new();
-    private readonly List<string> _flashLogs = new();
+    private readonly Queue<string> _debugLogs = new();
+    private readonly Queue<string> _scriptLogs = new();
+    private readonly Queue<string> _flashLogs = new();
 
     public void DebugLog(string message)
     {
@@ -39,8 +39,8 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         lock (_debugLock)
         {
             if (_debugLogs.Count >= MaxLogEntries)
-                _debugLogs.RemoveAt(0);
-            _debugLogs.Add(message);
+                _debugLogs.Dequeue();
+            _debugLogs.Enqueue(message);
         }
         Messenger.Send(new LogsChangedMessage(LogType.Debug));
         Messenger.Send(new AddLogMessage(LogType.Debug, message));
@@ -53,8 +53,8 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         lock (_flashLock)
         {
             if (_flashLogs.Count >= MaxLogEntries)
-                _flashLogs.RemoveAt(0);
-            _flashLogs.Add(message);
+                _flashLogs.Dequeue();
+            _flashLogs.Enqueue(message);
         }
         Messenger.Send(new LogsChangedMessage(LogType.Flash));
         Messenger.Send(new AddLogMessage(LogType.Flash, message));
@@ -67,8 +67,8 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         lock (_scriptLock)
         {
             if (_scriptLogs.Count >= MaxLogEntries)
-                _scriptLogs.RemoveAt(0);
-            _scriptLogs.Add(message);
+                _scriptLogs.Dequeue();
+            _scriptLogs.Enqueue(message);
         }
         Messenger.Send(new LogsChangedMessage(LogType.Script));
         Messenger.Send(new AddLogMessage(LogType.Script, message));
@@ -103,13 +103,13 @@ public class LogService : ObservableRecipient, ILogService, IDisposable
         {
             case LogType.Debug:
                 lock (_debugLock)
-                    return new List<string>(_debugLogs);
+                    return _debugLogs.ToList();
             case LogType.Script:
                 lock (_scriptLock)
-                    return new List<string>(_scriptLogs);
+                    return _scriptLogs.ToList();
             case LogType.Flash:
                 lock (_flashLock)
-                    return new List<string>(_flashLogs);
+                    return _flashLogs.ToList();
             default:
                 return new();
         }

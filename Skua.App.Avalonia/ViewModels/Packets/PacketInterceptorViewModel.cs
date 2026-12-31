@@ -143,8 +143,9 @@ public partial class PacketInterceptorViewModel : BotControlViewModelBase
 
     private void OnPacketIntercepted(InterceptedPacketViewModel packet)
     {
+        int pending = Interlocked.Increment(ref _pendingPacketCount);
         _pendingPackets.Enqueue(packet);
-        if (Interlocked.Increment(ref _pendingPacketCount) > MaxPendingPackets
+        if (pending > MaxPendingPackets
             && _pendingPackets.TryDequeue(out _))
             Interlocked.Decrement(ref _pendingPacketCount);
 

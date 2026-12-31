@@ -7,7 +7,9 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Collections.Concurrent;
 using System.Linq;
+using System.Threading;
 
 namespace Skua.App.Avalonia.ViewModels.Packets;
 
@@ -27,6 +29,11 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
     private readonly IFileDialogService _fileDialog;
     private readonly List<string> _allPacketLogs = [];
     private readonly List<PacketLogFilterViewModel> _allPacketFilters;
+    private readonly ConcurrentQueue<string> _pendingPackets = new();
+    private const int MaxPendingPackets = 2048;
+    private const int PacketsPerUiBatch = 128;
+    private int _pendingPacketCount;
+    private int _packetDrainScheduled;
 
     [ObservableProperty]
     private ObservableCollection<string> _filteredPacketLogs = new();
@@ -95,6 +102,7 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
     [RelayCommand]
     private void ClearPacketLogs()
     {
+        ClearPendingPackets();
         _allPacketLogs.Clear();
         FilteredPacketLogs.Clear();
     }
@@ -122,7 +130,7 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
 
     private void LogPackets(string function, object[] args)
     {
-        if (function != "packet")
+        if (!IsReceivingPackets || function != "packet")
             return;
 
         string packetText = args[0].ToString()!;
@@ -150,19 +158,59 @@ public partial class PacketLoggerViewModel : BotControlViewModelBase
 
     private void AddPacket(string packetText)
     {
-        Dispatcher.UIThread.Post(() =>
-        {
-            _allPacketLogs.Add(packetText);
-            if (_allPacketLogs.Count > 1000)
-                _allPacketLogs.RemoveAt(0);
+        int pending = Interlocked.Increment(ref _pendingPacketCount);
+        _pendingPackets.Enqueue(packetText);
+        if (pending > MaxPendingPackets
+            && _pendingPackets.TryDequeue(out _))
+            Interlocked.Decrement(ref _pendingPacketCount);
 
-            if (MatchesPacketSearch(packetText))
+        if (Interlocked.Exchange(ref _packetDrainScheduled, 1) == 0)
+            Dispatcher.UIThread.Post(DrainPendingPackets);
+    }
+
+    private void DrainPendingPackets()
+    {
+        try
+        {
+            int drained = 0;
+            while (drained < PacketsPerUiBatch && _pendingPackets.TryDequeue(out string? packetText))
             {
-                FilteredPacketLogs.Add(packetText);
-                if (FilteredPacketLogs.Count > 1000)
-                    FilteredPacketLogs.RemoveAt(0);
+                drained++;
+                Interlocked.Decrement(ref _pendingPacketCount);
+                _allPacketLogs.Add(packetText);
+                if (_allPacketLogs.Count > 1000)
+                    _allPacketLogs.RemoveAt(0);
+
+                if (MatchesPacketSearch(packetText))
+                {
+                    FilteredPacketLogs.Add(packetText);
+                    if (FilteredPacketLogs.Count > 1000)
+                        FilteredPacketLogs.RemoveAt(0);
+                }
             }
-        });
+        }
+        finally
+        {
+            Volatile.Write(ref _packetDrainScheduled, 0);
+            if (!_pendingPackets.IsEmpty && Interlocked.Exchange(ref _packetDrainScheduled, 1) == 0)
+                Dispatcher.UIThread.Post(DrainPendingPackets, DispatcherPriority.Background);
+        }
+    }
+
+    private void ClearPendingPackets()
+    {
+        while (_pendingPackets.TryDequeue(out _))
+            Interlocked.Decrement(ref _pendingPacketCount);
+        if (Volatile.Read(ref _pendingPacketCount) < 0)
+            Interlocked.Exchange(ref _pendingPacketCount, 0);
+    }
+
+    protected override void OnDeactivated()
+    {
+        IsReceivingPackets = false;
+        ClearPendingPackets();
+        Messenger.UnregisterAll(this);
+        base.OnDeactivated();
     }
 
     private void ApplyPacketSearch()
