@@ -412,6 +412,8 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
             catch (Exception e)
             {
                 Trace.WriteLine($"Error in timer thread: {e.Message}");
+                if (!token.IsCancellationRequested)
+                    token.WaitHandle.WaitOne(_idleTimerDelay);
             }
         }
     }
