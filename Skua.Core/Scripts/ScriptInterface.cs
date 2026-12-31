@@ -504,9 +504,11 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
     /// </summary>
     private void RunScriptHandlers()
     {
-        // One copy per tick (it was copied twice), and the limiter key is built once per handler, not every 20 ms.
-        List<IHandler> handlers = [.. Handlers.CurrentHandlers];
-        if (handlers.Count == 0)
+        // ScriptHandlers publishes a copy-on-write array. Reuse it instead of copying the same
+        // handler list into another collection on every 20 ms script timer tick.
+        IEnumerable<IHandler> currentHandlers = Handlers.CurrentHandlers;
+        IHandler[] handlers = currentHandlers as IHandler[] ?? [.. currentHandlers];
+        if (handlers.Length == 0)
             return;
         List<IHandler>? rem = null;
         foreach (IHandler handler in handlers)
