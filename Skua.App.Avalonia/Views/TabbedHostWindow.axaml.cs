@@ -298,6 +298,7 @@ public partial class TabbedHostWindow : Window
     private DateTime _lastGridViewToggleTime = DateTime.MinValue;
     private readonly TimeSpan _gridViewToggleCooldown = TimeSpan.FromMilliseconds(300);
     private bool _isClosing = false;
+    private int _tabStatusSyncInProgress;
     private readonly CancellationTokenSource _pipeCts = new();
     private bool _isGridViewEnabled = false;
     private TabItem? _lastSelectedTab;
@@ -525,6 +526,8 @@ public partial class TabbedHostWindow : Window
 
         UpdateQuickLaunchStatuses();
         var entries = _tabs.Select(kvp => (Tab: kvp.Key, Pid: kvp.Value?.Process?.Id ?? 0)).ToList();
+        if (Interlocked.CompareExchange(ref _tabStatusSyncInProgress, 1, 0) != 0)
+            return;
 
         Task.Run(() =>
         {
@@ -629,7 +632,12 @@ public partial class TabbedHostWindow : Window
                     }
                 }, DispatcherPriority.Background);
             }
-        });
+        }).ContinueWith(task =>
+        {
+            if (task.IsFaulted)
+                Trace.WriteLine($"Tab status sync failed: {task.Exception}");
+            Volatile.Write(ref _tabStatusSyncInProgress, 0);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     #region Lifecycle
