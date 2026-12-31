@@ -18,6 +18,7 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
     private CancellationTokenSource? ScriptInterfaceCTS;
     private readonly Thread ScriptInterfaceThread;
     private const int _timerDelay = 20;
+    private const int _idleTimerDelay = 100;
     // The connection state costs several Flash calls, which all wait for the game's own thread.
     private const int _stateDelay = 100;
     // Each check is a Flash call that waits for the game's own thread. Disconnects and loading screens take seconds,
@@ -400,11 +401,13 @@ public class ScriptInterface : IScriptInterface, IScriptInterfaceManager, IDispo
 
                 _limit.LimitedRun("connDetail", _connDetailDelay, () => (lastConnChange, lastConnDetail) = CheckStuckonLoading(lastConnChange, lastConnDetail));
 
-                if (Manager.ScriptRunning)
+                bool scriptRunning = Manager.ScriptRunning;
+                if (scriptRunning)
                     RunScriptHandlers();
 
                 sw.Stop();
-                Thread.Sleep(Math.Max(10, _timerDelay - (int)sw.Elapsed.TotalMilliseconds));
+                int loopDelay = scriptRunning ? _timerDelay : _idleTimerDelay;
+                Thread.Sleep(Math.Max(10, loopDelay - (int)sw.Elapsed.TotalMilliseconds));
             }
             catch (Exception e)
             {
